@@ -1,197 +1,193 @@
 import streamlit as st
-import pandas as pd
-from datetime import datetime
-from google import genai
-from google.genai import types
+import google.generativeai as genai
+import datetime
+import PyPDF2
 
-st.set_page_config(
-    page_title="راهکار فردا | سیستم مشاوره هوشمند اسناد و تحلیل سازمانی",
-    page_icon="📚",
-    layout="wide",
-    initial_sidebar_state="expanded"
-)
+# --- پیکربندی صفحه ---
+st.set_page_config(page_title="Knowledge Engine v1.0", page_icon="📚", layout="wide")
 
-# استایل اختصاصی
+# --- استایل‌های اختصاصی ---
 st.markdown("""
-<style>
-    @import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;600;700;800&display=swap');
-    * { font-family: 'Vazirmatn', sans-serif !important; direction: rtl; }
-    .stApp { background: radial-gradient(circle at top right, #0f172a, #020617 80%); }
-    .hero-box {
-        background: rgba(255, 255, 255, 0.04);
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        border-radius: 18px;
-        padding: 1.8rem 2rem;
-        margin-bottom: 1.5rem;
-        backdrop-filter: blur(12px);
+    <style>
+    @import url('https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css');
+    html, body, [class*="css"] {
+        font-family: 'Vazirmatn', sans-serif;
+        direction: rtl;
+        text-align: right;
     }
-    .badge-tag {
-        display: inline-block;
-        padding: 4px 12px;
-        font-size: 0.8rem;
-        font-weight: 600;
-        background: rgba(59, 130, 246, 0.15);
-        border: 1px solid rgba(59, 130, 246, 0.4);
-        border-radius: 20px;
-        color: #93c5fd;
-        margin-bottom: 0.6rem;
+    .main-header {
+        text-align: center;
+        color: #E2E8F0;
+        background: linear-gradient(90deg, #1E293B, #0F172A);
+        padding: 2rem;
+        border-radius: 15px;
+        margin-bottom: 2rem;
+        border: 1px solid #334155;
     }
-    .chat-bubble-user {
-        background: rgba(59, 130, 246, 0.15);
-        border: 1px solid rgba(59, 130, 246, 0.3);
-        padding: 1rem 1.2rem;
-        border-radius: 12px 12px 2px 12px;
-        margin-bottom: 0.8rem;
-        color: #e2e8f0;
+    .stat-card {
+        background-color: #1E293B;
+        padding: 1.5rem;
+        border-radius: 10px;
+        text-align: center;
+        border: 1px solid #334155;
     }
-    .chat-bubble-agent {
-        background: rgba(255, 255, 255, 0.05);
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        padding: 1rem 1.2rem;
-        border-radius: 12px 12px 12px 2px;
-        margin-bottom: 0.8rem;
-        color: #f8fafc;
+    .stat-number {
+        font-size: 2.5rem;
+        font-weight: bold;
+        color: #38BDF8;
     }
-</style>
+    </style>
 """, unsafe_allow_html=True)
 
-# مدیریت نشست (Session State) برای پیام‌ها و داده‌های تحلیلی مدیر
-if "messages" not in st.session_state:
-    st.session_state.messages = []
-if "query_logs" not in st.session_state:
-    st.session_state.query_logs = []
+# --- دریافت امن کلید API ---
+# اینجا از ایجاد NameError جلوگیری می‌شود
+try:
+    API_KEY = st.secrets["GEMINI_API_KEY"]
+except (KeyError, FileNotFoundError):
+    API_KEY = ""
 
-GAPGPTMASKTOKEN57kxyuteqmX0X = st.secrets.get("GEMINI_API_KEY", "")
+if not API_KEY:
+    st.error("⚠️ کلید API در تنظیمات (st.secrets) یافت نشد. لطفاً در Streamlit Cloud متغیر GEMINI_API_KEY را تنظیم کنید.")
+    st.stop()
 
-# سایدبار
-with st.sidebar:
-    st.markdown("### 🏢 راهکار فردا")
-    st.caption("سیستم سازمانی هوش مصنوعی پاسخ به سوالات")
-    st.markdown("---")
+genai.configure(api_key=API_KEY)
+
+# --- متغیرهای State ---
+if "chat_logs" not in st.session_state:
+    st.session_state.chat_logs = []
+if "doc_content" not in st.session_state:
+    st.session_state.doc_content = ""
+
+# --- تابع استخراج متن از PDF ---
+def extract_text_from_pdf(file):
+    try:
+        pdf_reader = PyPDF2.PdfReader(file)
+        text = ""
+        for page in pdf_reader.pages:
+            extracted = page.extract_text()
+            if extracted:
+                text += extracted + "\n"
+        return text
+    except Exception as e:
+        return f"خطا در خواندن فایل PDF: {str(e)}"
+
+# --- هدر اصلی ---
+st.markdown("""
+<div class="main-header">
+    <span style='background:#1E293B; padding:5px 15px; border-radius:20px; font-size:0.8rem; border:1px solid #38BDF8; color:#38BDF8;'>Knowledge Engine v1.0</span>
+    <h1 style='margin-top:15px;'>سامانه پاسخگویی هوشمند به اسناد (PDF و متنی)</h1>
+    <p style='color:#94A3B8;'>پاسخ دقیق مستخرج از آیین‌نامه‌ها و کاتالوگ‌ها به همراه ارجاع صریح به فصل مرجع.</p>
+</div>
+""", unsafe_allow_html=True)
+
+# --- ایجاد تب‌ها ---
+tab1, tab2 = st.tabs(["💬 پنجره گفتگوی کاربر", "📊 داشبورد تحلیل و مانیتورینگ مدیر"])
+
+# --- تب 1: گفتگوی کاربر ---
+with tab1:
+    st.info("💡 فایل متنی (.txt / .md) یا فایل PDF خود را آپلود کنید.")
     
-    st.markdown("#### 📂 بارگذاری سند مرجع")
-    doc_file = st.file_uploader("فایل متنی یا سند مرجع را انتخاب کنید (TXT, MD)", type=["txt", "md"])
+    uploaded_file = st.file_uploader("آپلود سند مرجع", type=["txt", "md", "pdf"])
     
-    default_sample_doc = """
-فصل ۱: راهنمای گارانتی و خدمات پس از فروش
-کلیه محصولات به مدت ۱۸ ماه از تاریخ فاکتور مشمول گارانتی تعویض قطعات می‌باشند. نوسانات برق و آب‌خوردگی شامل گارانتی نمی‌شود. برای فعال‌سازی گارانتی، شماره سریال را به سامانه پیامک کنید.
-
-فصل ۲: شرایط مرجوعی و انصراف از خرید
-مشتری تا ۷ روز پس از دریافت کالا در صورتی که پلمپ باز نشده باشد می‌تواند کالا را مرجوع کند. هزینه بازگشت بر عهده مشتری است مگر اینکه کالا معیوب به دست او رسیده باشد.
-
-فصل ۳: قیمت‌گذاری، تخفیف‌های تجاری و موجودی
-سفارش‌های بیش از ۵۰ میلیون تومان مشمول ۱۰ درصد تخفیف همکاری و ارسال رایگان درون شهری می‌شوند. برای صدور فاکتور رسمی، ارائه گواهی ارزش افزوده الزامی است.
-
-فصل ۴: زمان‌بندی ارسال و پیگیری سفارش‌ها
-ارسال در تهران ظرف ۲۴ ساعت کاری با پیک و برای شهرستان‌ها ظرف ۴۸ تا ۷۲ ساعت با پست پیشتاز یا تیپاکس انجام می‌پذیرد. کد رهگیری پس از تحویل پیامک می‌گردد.
-"""
-    if doc_file is not None:
-        knowledge_base = doc_file.read().decode("utf-8")
-        st.success("✅ سند اختصاصی بارگذاری شد.")
-    else:
-        knowledge_base = default_sample_doc
-        st.info("ℹ️ در حال حاضر از «سند پیش‌فرض سازمانی» استفاده می‌شود.")
-
-# تب‌های برنامه: بخش مشتری و بخش مدیریت
-tab_client, tab_admin = st.tabs(["💬 پنجره گفتگوی مشتری (Client Facing)", "📊 داشبورد تحلیل و مانیتورینگ مدیر"])
-
-# ----------------------------------------------------
-# تب اول: تعامل مشتری با دستیار هوشمند
-# ----------------------------------------------------
-with tab_client:
-    st.markdown("""
-    <div class="hero-box">
-        <div class="badge-tag">Knowledge Engine v1.0</div>
-        <h2 style="color: white; margin-top: 0;">سامانه پاسخگویی هوشمند به اسناد و کاتالوگ‌ها</h2>
-        <p style="color: #94a3b8; margin-bottom: 0;">پاسخ دقیق مستخرج از آیین‌نامه‌ها، اسناد فنی یا موجودی به همراه ارجاع صریح به فصل و بخش مرجع.</p>
-    </div>
-    """, unsafe_allow_html=True)
-
-    # نمایش تاریخچه گفتگو
-    for msg in st.session_state.messages:
-        if msg["role"] == "user":
-            st.markdown(f'<div class="chat-bubble-user">👤 <b>شما:</b> {msg["content"]}</div>', unsafe_allow_html=True)
+    if uploaded_file is not None:
+        if uploaded_file.name.endswith(".pdf"):
+            st.session_state.doc_content = extract_text_from_pdf(uploaded_file)
         else:
-            st.markdown(f'<div class="chat-bubble-agent">🤖 <b>دستیار هوشمند:</b><br>{msg["content"]}</div>', unsafe_allow_html=True)
-
-    user_query = st.chat_input("سوال خود را از راهنما بپرسید (مثال: شرایط گارانتی چطوریه؟ یا چقدر طول میکشه ارسال بشه؟)...")
-
-    if user_query:
-        if not GAPGPTMASKTOKEN57kxyuteqmX1X:
-            st.error("کلید GEMINI_API_KEY در تنظیمات Secrets ثبت نشده است.")
-            st.stop()
-
-        st.session_state.messages.append({"role": "user", "content": user_query})
-        st.markdown(f'<div class="chat-bubble-user">👤 <b>شما:</b> {user_query}</div>', unsafe_allow_html=True)
-
-        with st.spinner("🔍 در حال جستجو در اسناد و استخراج ارجاعات..."):
-            try:
-                client = genai.Client(GAPGPTMASKTOKEN57kxyuteqmX2X=GAPGPTMASKTOKEN57kxyuteqmX3X)
+            st.session_state.doc_content = uploaded_file.getvalue().decode("utf-8")
+        st.success("✅ سند با موفقیت بارگذاری و خوانده شد.")
+    
+    user_question = st.text_input("❓ سوال خود را بپرسید (مثال: شرایط گارانتی چطور است؟):")
+    
+    if st.button("ارسال سوال", type="primary"):
+        if not st.session_state.doc_content:
+            st.warning("⚠️ لطفاً ابتدا یک سند آپلود کنید.")
+        elif not user_question:
+            st.warning("⚠️ لطفاً سوال خود را بنویسید.")
+        else:
+            with st.spinner("در حال تحلیل سند و جستجوی پاسخ..."):
+                prompt = f"""
+                شما یک دستیار هوشمند سازمانی هستید. وظیفه شما پاسخ به سوال کاربر **صرفاً بر اساس متن سند زیر** است.
+                قوانین مهم:
+                1. اگر پاسخ در سند نیست، بگو "در این سند به این موضوع اشاره نشده است" و هیچ اطلاعاتی از خودت نساز (No Hallucination).
+                2. پاسخ باید محترمانه، روان و به زبان فارسی باشد.
+                3. در انتهای پاسخ، در یک خط جدید و با فرمت دقیق، به بخش یا فصل مربوطه ارجاع بده.
+                4. در انتهای خروجی، موضوع اصلی سوال را در یک کلمه یا عبارت کوتاه روبروی تگ TAG: بنویس (برای تحلیل مدیر). مثال: TAG: گارانتی
                 
-                system_prompt = f"""
-                تو نماینده پاسخگوی شرکت هستی. تنها منبع معتبر تو سند زیر است:
-                ====================
-                {knowledge_base}
-                ====================
+                متن سند مرجع:
+                {st.session_state.doc_content}
                 
-                قوانین بسیار مهم:
-                ۱. فقط بر اساس سند بالا جواب بده. اگر پاسخ در سند نیست صریحاً بگو «این موضوع در راهنما ذکر نشده و باید با کارشناس تماس بگیرید». از خودت چیزی اضافه نکن.
-                ۲. حتماً در پایان جوابت، بخشی تحت عنوان:
-                «📌 منبع استخراج: [نام بخش یا فصل دقیق مرجع]» قرار بده.
-                ۳. در خط آخر حتماً یک خط به شکل زیر با کلمه کلیدی بخش مرتبط چاپ کن تا سیستم مانیتورینگ متوجه شود کدام بخش پرکاربرد بوده:
-                TAG: [فصل یا موضوع]
+                سوال کاربر: {user_question}
                 """
                 
-                response = client.models.generate_content(
-                    model='gemini-3.5-flash-lite',
-                    contents=[system_prompt, f"سوال مشتری: {user_query}"]
-                )
-                
-                resp_text = response.text
-                
-                # استخراج تگ مانیتورینگ برای پنل مدیر
-                detected_section = "عمومی / سایر"
-                clean_response = resp_text
-                if "TAG:" in resp_text:
-                    parts = resp_text.split("TAG:")
-                    clean_response = parts[0].strip()
-                    detected_section = parts[1].strip()
+                try:
+                    model = genai.GenerativeModel('gemini-2.5-flash')
+                    response = model.generate_content(prompt)
+                    answer = response.text
+                    
+                    # جدا کردن تگ موضوع برای لاگ
+                    tag = "نامشخص"
+                    if "TAG:" in answer:
+                        parts = answer.split("TAG:")
+                        answer_display = parts[0].strip()
+                        tag = parts[1].strip()
+                    else:
+                        answer_display = answer
+                    
+                    # ذخیره در تاریخچه
+                    st.session_state.chat_logs.append({
+                        "time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        "question": user_question,
+                        "answer": answer_display,
+                        "tag": tag
+                    })
+                    
+                    st.success("پاسخ شما:")
+                    st.markdown(f"""
+                    <div style="background-color:#1E293B; padding:20px; border-radius:10px; border-right:4px solid #38BDF8;">
+                        {answer_display}
+                    </div>
+                    """, unsafe_allow_html=True)
+                    
+                except Exception as e:
+                    st.error(f"خطا در ارتباط با هوش مصنوعی: {e}")
 
-                st.session_state.messages.append({"role": "agent", "content": clean_response})
-                st.markdown(f'<div class="chat-bubble-agent">🤖 <b>دستیار هوشمند:</b><br>{clean_response}</div>', unsafe_allow_html=True)
-                
-                # ذخیره لاگ تعامل برای مدیر
-                st.session_state.query_logs.append({
-                    "زمان": datetime.now().strftime("%H:%M:%S"),
-                    "پرسش مشتری": user_query,
-                    "بخش ارجاعی سند": detected_section
-                })
-                
-            except Exception as e:
-                st.error(f"خطا در ارتباط با مدل: {str(e)}")
-
-# ----------------------------------------------------
-# تب دوم: داشبورد اختصاصی مدیر (تحلیل بازخوردها و پرمخاطب‌ترین بخش‌ها)
-# ----------------------------------------------------
-with tab_admin:
-    st.markdown("### 📊 تحلیل هوشمند تعاملات مشتریان و ترافیک اسناد")
-    st.caption("مدیر کسب‌وکار می‌تواند در این بخش ارزیابی کند که مشتریان بیشتر روی کدام بخش‌های سند ابهام دارند تا فرآیندها یا محصولات را بهبود دهد.")
+# --- تب 2: داشبورد مدیر ---
+with tab2:
+    st.subheader("📊 آمار و تحلیل پرسش‌ها")
     
-    if len(st.session_state.query_logs) == 0:
-        st.info("هنوز داده‌ای ثبت نشده است. از تب گفتگوی مشتری چند سوال بپرسید تا آمار شکل بگیرد.")
+    if not st.session_state.chat_logs:
+        st.info("هنوز هیچ تعاملی ثبت نشده است.")
     else:
-        df_logs = pd.DataFrame(st.session_state.query_logs)
+        total_queries = len(st.session_state.chat_logs)
+        tags = [log["tag"] for log in st.session_state.chat_logs]
         
-        m1, m2 = st.columns(2)
-        with m1:
-            st.metric("تعداد کل پرسش‌های ثبت شده", len(df_logs))
-        with m2:
-            top_topic = df_logs["بخش ارجاعی سند"].mode()[0] if not df_logs.empty else "-"
-            st.metric("پرمخاطب‌ترین موضوع / بخش", top_topic)
+        # شمارش تگ‌ها
+        tag_counts = {}
+        for t in tags:
+            tag_counts[t] = tag_counts.get(t, 0) + 1
             
-        st.markdown("#### توزیع پرسش‌ها بر اساس بخش‌های سند مرجع:")
-        topic_counts = df_logs["بخش ارجاعی سند"].value_counts()
-        st.bar_chart(topic_counts)
+        most_popular_topic = max(tag_counts, key=tag_counts.get)
         
-        st.markdown("#### جزئیات لاگ‌های پرس‌وجو:")
-        st.dataframe(df_logs, use_container_width=True)
+        col1, col2 = st.columns(2)
+        with col1:
+            st.markdown(f"""
+            <div class="stat-card">
+                <p style="color:#94A3B8; margin-bottom:0;">تعداد کل پرسش‌ها</p>
+                <p class="stat-number">{total_queries}</p>
+            </div>
+            """, unsafe_allow_html=True)
+        with col2:
+            st.markdown(f"""
+            <div class="stat-card">
+                <p style="color:#94A3B8; margin-bottom:0;">پرمخاطب‌ترین موضوع</p>
+                <p class="stat-number" style="font-size:1.8rem; color:#A78BFA;">{most_popular_topic}</p>
+            </div>
+            """, unsafe_allow_html=True)
+        
+        st.markdown("---")
+        st.subheader("📝 تاریخچه کامل تعاملات (Log)")
+        
+        for i, log in enumerate(reversed(st.session_state.chat_logs)):
+            with st.expander(f"🕒 {log['time']} | موضوع: {log['tag']} | سوال: {log['question'][:30]}..."):
+                st.write("**سوال:**", log["question"])
+                st.write("**پاسخ:**", log["answer"])
